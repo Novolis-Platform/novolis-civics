@@ -8,7 +8,7 @@
 
 Bounded-minimum civic / nation kernel.
 
-PackageId: `Novolis.Civics.Core` (`2026.1.*`).
+PackageId: `Novolis.Civics.Core` (`2027.0.*`).
 
 Normative types: [`SPEC.md`](SPEC.md). Not a game engine; not Economy cash; not Geopolitics territory.
 
