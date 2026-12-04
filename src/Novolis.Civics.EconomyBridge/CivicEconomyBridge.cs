@@ -1,3 +1,4 @@
+using System.Globalization;
 using Novolis.Civics.Core;
 using Novolis.Economy.Core;
 using Novolis.Economy.Primitives;
@@ -21,12 +22,20 @@ public static class CivicEconomyBridge
     {
         ArgumentNullException.ThrowIfNull(civic);
         return new StatePolicy(
-            HouseholdTaxRate: (decimal)Math.Clamp(civic.HouseholdTaxRate, 0, 0.6),
+            HouseholdTaxRate: ClampTaxRate(civic.HouseholdTaxRate),
             FirmTaxRate: firmTaxRate,
             TransferPerHousehold: transferPerHousehold,
             DepositReserveRequirement: depositReserveRequirement,
             InsuranceCapitalRequirement: insuranceCapitalRequirement,
             WagePerLaborHour: wagePerLaborHour);
+    }
+
+    private static decimal ClampTaxRate(double rate)
+    {
+        var asDecimal = decimal.Parse(
+            rate.ToString("R", CultureInfo.InvariantCulture),
+            CultureInfo.InvariantCulture);
+        return Math.Clamp(asDecimal, 0m, 0.6m);
     }
 
     /// <summary>Bind this nation to an Economy State legal entity.</summary>
