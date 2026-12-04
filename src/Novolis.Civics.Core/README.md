@@ -18,5 +18,5 @@ Normative types: [`SPEC.md`](SPEC.md). Not a game engine; not Economy cash; not 
 dotnet add package Novolis.Civics.Core
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (net10.0).
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (net11.0).
 

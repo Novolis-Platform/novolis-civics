@@ -18,5 +18,5 @@ Maps civic fiscal **intent** onto Economy cash policy without merging kernels.
 dotnet add package Novolis.Civics.EconomyBridge
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (net10.0).
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (net11.0).
 

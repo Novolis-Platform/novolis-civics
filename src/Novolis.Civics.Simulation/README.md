@@ -14,5 +14,5 @@ Thin composition: advance one or more civic periods. Hosts supply <c>PeriodConte
 dotnet add package Novolis.Civics.Simulation
 ```
 
-**Prerequisites:** [.NET 10 SDK](https://dotnet.microsoft.com/download) (net10.0).
+**Prerequisites:** [.NET 11 SDK](https://dotnet.microsoft.com/download) (net11.0).
 
