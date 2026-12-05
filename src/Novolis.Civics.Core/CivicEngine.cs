@@ -27,12 +27,17 @@ public static class CivicEngine
         var transferShare = Math.Clamp(policy.TransferShare, 0, 0.8);
         var control = Math.Clamp(ctx.ControlRatio, 0.25, 1.25);
 
-        ApplyDemographyInputs(nation, ctx);
+        CivicEngineDemography.ApplyDemographyInputs(nation, ctx);
         var fiscal = SettleFiscalPeriod(nation, ctx, taxRate, milShare, transferShare, control, g);
-        var migration = ComputeMigrationSignals(nation, ctx, fiscal, taxRate, transferShare);
+        var migration = CivicEngineMigration.ComputeMigrationSignals(
+            nation,
+            ctx,
+            fiscal.TransferDelivery,
+            taxRate,
+            transferShare);
         ApplyCivicIndicators(nation, ctx, fiscal, migration, taxRate, milShare, control);
-        ApplyTechnologyAndGdp(nation, ctx, fiscal);
-        ApplyTreasuryStress(nation);
+        CivicEngineTechnology.ApplyTechnologyAndGdp(nation, ctx, fiscal.Infra);
+        CivicEngineTreasury.ApplyTreasuryStress(nation);
 
         var laborHint = demo.Population > 0
             ? demo.Population * Math.Clamp(demo.WorkingAgeShare, 0.1, 1.0) * (1.0 - demo.Unemployment)
@@ -96,31 +101,96 @@ public static class CivicEngine
         var civic = nation.Civic;
         var collectionCapacity = ComputeCollectionCapacity(civic);
         var laborCapacity = ComputeLaborCapacity(nation.Demography);
+        var taxIncome = RecordPeriodTaxIncome(nation, ctx, taxRate, control, collectionCapacity, laborCapacity, civic);
+        var transferLeg = ComputeTransferLeg(nation, ctx, taxIncome, transferShare, civic);
+        var spendLeg = ComputeSpendLeg(nation, nation.Policy, transferLeg.AfterTransfers, milShare, g);
+
+        return BuildFiscalPeriodFlow(
+            nation,
+            taxRate,
+            g,
+            collectionCapacity,
+            laborCapacity,
+            taxIncome,
+            transferLeg,
+            spendLeg);
+    }
+
+    private static double RecordPeriodTaxIncome(
+        NationState nation,
+        PeriodContext ctx,
+        double taxRate,
+        double control,
+        double collectionCapacity,
+        double laborCapacity,
+        CivicState civic)
+    {
         var taxIncome = ComputeTaxIncome(nation, ctx, taxRate, control, collectionCapacity, laborCapacity);
         civic.LastTaxCollected = taxIncome;
+        return taxIncome;
+    }
 
+    private readonly record struct TransferLeg(
+        double TransfersWanted,
+        double TransfersPaid,
+        double AfterTransfers);
+
+    private static TransferLeg ComputeTransferLeg(
+        NationState nation,
+        PeriodContext ctx,
+        double taxIncome,
+        double transferShare,
+        CivicState civic)
+    {
         var transfersWanted = taxIncome * transferShare;
         var transfersPaid = ComputeTransfersPaid(nation, ctx, transfersWanted, taxIncome);
         civic.LastTransfersPaid = transfersPaid;
-
         var afterTransfers = Math.Max(0, taxIncome - transfersPaid);
+        return new TransferLeg(transfersWanted, transfersPaid, afterTransfers);
+    }
+
+    private readonly record struct SpendLeg(
+        double MilSpend,
+        CivilianAllocation CivSpend,
+        double ForceDemand);
+
+    private static SpendLeg ComputeSpendLeg(
+        NationState nation,
+        FiscalPolicy policy,
+        double afterTransfers,
+        double milShare,
+        GovernmentType g)
+    {
         var milSpend = afterTransfers * milShare;
         var civPool = Math.Max(0, afterTransfers - milSpend);
-        var civSpend = ComputeCivilianAllocation(nation.Policy, civPool, g);
+        var civSpend = ComputeCivilianAllocation(policy, civPool, g);
         var forceDemand = ComputeForceDemand(nation, milSpend, g);
+        return new SpendLeg(milSpend, civSpend, forceDemand);
+    }
 
+    private static FiscalPeriodFlow BuildFiscalPeriodFlow(
+        NationState nation,
+        double taxRate,
+        GovernmentType g,
+        double collectionCapacity,
+        double laborCapacity,
+        double taxIncome,
+        TransferLeg transferLeg,
+        SpendLeg spendLeg)
+    {
+        var civPool = Math.Max(0, transferLeg.AfterTransfers - spendLeg.MilSpend);
         return new FiscalPeriodFlow(
             taxIncome,
-            transfersWanted,
-            transfersPaid,
-            afterTransfers,
-            milSpend,
+            transferLeg.TransfersWanted,
+            transferLeg.TransfersPaid,
+            transferLeg.AfterTransfers,
+            spendLeg.MilSpend,
             civPool,
-            civSpend.Infra,
-            civSpend.PropagandaBudget,
-            civSpend.PropagandaEffect,
-            forceDemand,
-            ComputeTransferDelivery(transfersWanted, transfersPaid),
+            spendLeg.CivSpend.Infra,
+            spendLeg.CivSpend.PropagandaBudget,
+            spendLeg.CivSpend.PropagandaEffect,
+            spendLeg.ForceDemand,
+            ComputeTransferDelivery(transferLeg.TransfersWanted, transferLeg.TransfersPaid),
             taxRate * GovernmentRules.TaxApprovalSensitivity(g),
             Math.Max(1, nation.Gdp),
             collectionCapacity,
@@ -226,82 +296,11 @@ public static class CivicEngine
             nation.Treasury -= transfersPaid;
     }
 
-        private readonly record struct MigrationSignals(
-        double EmigrationPressure,
-        double ImmigrationAttractiveness,
-        double OutMigDrag,
-        double InMigStrain);
-
-    private static void ApplyDemographyInputs(NationState nation, PeriodContext ctx)
-    {
-        var demo = nation.Demography;
-        if (ctx.UnemploymentObserved is { } uObs)
-            demo.Unemployment = Math.Clamp(uObs, 0, 1);
-
-        var netMigration = ctx.NetMigration ?? 0;
-        if (demo.Population > 0)
-        {
-            demo.Population = Math.Max(0, demo.Population * (1.0 + demo.NaturalGrowthRate) + netMigration);
-            demo.LastNetMigration = netMigration;
-        }
-        else if (ctx.NetMigration is not null)
-        {
-            demo.LastNetMigration = netMigration;
-        }
-    }
-
-    private static MigrationSignals ComputeMigrationSignals(
-        NationState nation,
-        PeriodContext ctx,
-        FiscalPeriodFlow fiscal,
-        double taxRate,
-        double transferShare)
-    {
-        var civic = nation.Civic;
-        var demo = nation.Demography;
-
-        var transferGap = Math.Clamp(0.45 - transferShare, 0, 0.45);
-        var hdGap = Math.Clamp(0.55 - civic.HumanDevelopment, 0, 0.55);
-        var emigrationPressure = Clamp01(
-            0.15
-            + 1.1 * Math.Max(0, taxRate - 0.22)
-            + 0.55 * transferGap
-            + 0.35 * hdGap
-            + 0.25 * civic.WarFatigue
-            + 0.08 * ctx.ActiveWars
-            + 0.12 * demo.Unemployment
-            - 0.2 * (fiscal.TransferDelivery - 0.5));
-
-        var immigrationAttractiveness = Clamp01(
-            0.35
-            + 0.4 * civic.HumanDevelopment
-            + 0.25 * (1.0 - taxRate)
-            + 0.2 * transferShare
-            + 0.15 * civic.Approval
-            - 0.25 * civic.WarFatigue
-            - 0.1 * ctx.ActiveWars);
-
-        demo.LastEmigrationPressure = emigrationPressure;
-
-        var netMigration = ctx.NetMigration ?? 0;
-        var migShare = demo.Population > 0
-            ? netMigration / Math.Max(1.0, demo.Population)
-            : 0;
-        var outMigDrag = migShare < 0 ? -migShare : 0;
-        var inMigStrain = migShare > 0 ? migShare : 0;
-
-        return new MigrationSignals(
-            emigrationPressure,
-            immigrationAttractiveness,
-            outMigDrag,
-            inMigStrain);
-    }
-
     private static void ApplyCivicIndicators(
         NationState nation,
         PeriodContext ctx,
         FiscalPeriodFlow fiscal,
-        MigrationSignals migration,
+        CivicEngineMigration.MigrationSignals migration,
         double taxRate,
         double milShare,
         double control)
@@ -317,7 +316,7 @@ public static class CivicEngine
         CivicState civic,
         PeriodContext ctx,
         FiscalPeriodFlow fiscal,
-        MigrationSignals migration)
+        CivicEngineMigration.MigrationSignals migration)
     {
         civic.HumanDevelopment = Clamp01to2(
             civic.HumanDevelopment
@@ -338,7 +337,7 @@ public static class CivicEngine
         DemographicState demo,
         PeriodContext ctx,
         FiscalPeriodFlow fiscal,
-        MigrationSignals migration,
+        CivicEngineMigration.MigrationSignals migration,
         double taxRate,
         double control)
     {
@@ -360,7 +359,7 @@ public static class CivicEngine
             + (ctx.OccupyingForeignLand ? 0.002 : 0)
             - fiscal.PropagandaEffect / fiscal.Gdp * 0.3);
 
-    private static void BlendStability(NationState nation, MigrationSignals migration, double control)
+    private static void BlendStability(NationState nation, CivicEngineMigration.MigrationSignals migration, double control)
     {
         var civic = nation.Civic;
         var targetStability = civic.Legitimacy * 0.45 + civic.Approval * 0.40 + (1.0 - civic.WarFatigue) * 0.15;
@@ -373,7 +372,7 @@ public static class CivicEngine
         CivicState civic,
         PeriodContext ctx,
         FiscalPeriodFlow fiscal,
-        MigrationSignals migration,
+        CivicEngineMigration.MigrationSignals migration,
         double control) =>
         0.02 * (fiscal.TransferDelivery - 0.5)
         + 0.015 * (civic.Approval - 0.5)
@@ -390,7 +389,7 @@ public static class CivicEngine
         CivicState civic,
         PeriodContext ctx,
         FiscalPeriodFlow fiscal,
-        MigrationSignals migration,
+        CivicEngineMigration.MigrationSignals migration,
         double taxRate,
         DemographicState demo) =>
         -0.05 * (fiscal.TaxPressure - 0.22)
@@ -402,42 +401,6 @@ public static class CivicEngine
         - 0.04 * Math.Max(0, taxRate - 0.28)
         - migration.OutMigDrag * 0.25
         - 0.03 * demo.Unemployment;
-
-    private static void ApplyTechnologyAndGdp(
-        NationState nation,
-        PeriodContext ctx,
-        FiscalPeriodFlow fiscal)
-    {
-        var civic = nation.Civic;
-        var demo = nation.Demography;
-
-        var researchMult = (0.85 + civic.HumanDevelopment * 0.35) * Math.Max(1.0, ctx.ResearchMultiplier);
-        nation.TechnologyProgress += (fiscal.Infra * 0.02 + nation.Gdp * 0.00001) * nation.Stability * researchMult;
-        if (nation.TechnologyProgress >= 100.0 * nation.TechnologyStock)
-        {
-            nation.TechnologyProgress = 0;
-            nation.TechnologyStock += 0.1;
-        }
-
-        var growth = 0.001 * nation.Stability * nation.TechnologyStock * (0.8 + civic.HumanDevelopment * 0.4) / 12.0;
-        growth -= Math.Min(0.002, ctx.ResourceShortage * 0.00005);
-        growth -= civic.Corruption * 0.0003;
-        if (demo.Population > 0)
-            growth += 0.0004 * (demo.LastNetMigration / Math.Max(1.0, demo.Population));
-        nation.Gdp *= 1.0 + growth;
-    }
-
-    private static void ApplyTreasuryStress(NationState nation)
-    {
-        if (nation.Treasury >= 0)
-            return;
-
-        var civic = nation.Civic;
-        nation.Stability = Math.Max(0.05, nation.Stability - 0.04);
-        civic.Legitimacy = Math.Max(0.05, civic.Legitimacy - 0.03);
-        civic.Approval = Math.Max(0.05, civic.Approval - 0.02);
-        nation.Treasury *= 0.95;
-    }
 
     private static double Clamp01(double x) => Math.Clamp(x, 0, 1);
     private static double Clamp01to2(double x) => Math.Clamp(x, 0, 2);
